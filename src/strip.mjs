@@ -124,11 +124,21 @@ export function stripTrace(rawEvents, { profile, policy }) {
       }
     }
 
-    // OAuth codes in query strings
-    const nextOauth = text.replace(/([?&](?:code|access_token|refresh_token)=)[A-Za-z0-9._~%+-]{10,}/gi, '$1[REDACTED_OAUTH_PARAM]');
+    // OAuth / magic-link auth tokens in query strings
+    const nextOauth = text.replace(
+      /([?&](?:code|access_token|refresh_token|key|token|magic_token|auth_token)=)[A-Za-z0-9._~%+-]{12,}/gi,
+      '$1[REDACTED_AUTH_PARAM]',
+    );
     if (nextOauth !== text) {
-      changes.push({ rule: 'strip.oauth_param', pointer });
+      changes.push({ rule: 'strip.auth_query_param', pointer });
       text = nextOauth;
+    }
+
+    // Private Tailscale tailnet hostnames (*.ts.net)
+    const nextTailnet = text.replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net\b/gi, '[REDACTED_TAILNET_HOST]');
+    if (nextTailnet !== text) {
+      changes.push({ rule: 'strip.tailnet_host', pointer });
+      text = nextTailnet;
     }
 
     if (text !== original) {

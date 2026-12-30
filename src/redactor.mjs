@@ -1,5 +1,6 @@
+import fs from 'node:fs';
 import { sha256 } from './config.mjs';
-import { getAtPointer, setAtPointer, walkImages, walkStrings } from './schema.mjs';
+import { getAtPointer, setAtPointer, walkImages, walkStrings, parseJsonl } from './schema.mjs';
 import { scanEventsDeterministic, runTrufflehogScan } from './scanner.mjs';
 
 function makeTypedPlaceholder(category, value) {
@@ -25,7 +26,7 @@ export function effectiveDecision(finding, decisions = {}) {
  * Apply approved redactions and image decisions to a prepared trace.
  * Never drops a whole session unless explicitly resolved as "drop_session".
  */
-export function applyRedactionsToTrace(preparedEvents, { findings = [], decisions = {}, imageDecisions = {} } = {}) {
+export function applyRedactionsToTrace(preparedEvents, { findings = [], decisions = {}, imageDecisions = {}, omitExternalImages = false } = {}) {
   const events = structuredClone(preparedEvents);
   const applied = [];
 
@@ -67,13 +68,25 @@ export function applyRedactionsToTrace(preparedEvents, { findings = [], decision
     }
   }
 
-  // Apply span replacements (longest exact first to avoid partial collisions)
+  // Apply span replacements (longest exact first). For surgical exact spans (>= 6 chars),
+  // also replace identical copies across all string leaves in the same trace so repeated quotes don't leak.
   spanReplacements.sort((a, b) => b.exact.length - a.exact.length);
+  const allStrings = walkStrings(events);
   for (const rep of spanReplacements) {
     const cur = getAtPointer(events, rep.pointer);
     if (typeof cur === 'string' && cur.includes(rep.exact)) {
       setAtPointer(events, rep.pointer, cur.split(rep.exact).join(rep.replacement));
       applied.push({ action: 'redact_span', rule: rep.rule, pointer: rep.pointer, findingId: rep.findingId });
+    }
+    if (rep.exact.length >= 6) {
+      for (const { pointer } of allStrings) {
+        if (pointer === rep.pointer) continue;
+        const val = getAtPointer(events, pointer);
+        if (typeof val === 'string' && val.includes(rep.exact)) {
+          setAtPointer(events, pointer, val.split(rep.exact).join(rep.replacement));
+          applied.push({ action: 'redact_span_propagated', rule: rep.rule, pointer, findingId: rep.findingId });
+        }
+      }
     }
   }
 
@@ -95,8 +108,8 @@ export function applyRedactionsToTrace(preparedEvents, { findings = [], decision
         ? `fileId:${block.fileId}`
         : sha256(block).slice(0, 24);
     const imgDec = imageDecisions[imageHash];
-    if (imgDec?.decision === 'drop_block') {
-      const why = imgDec.reason ? `: ${imgDec.reason}` : '';
+    if (imgDec?.decision === 'drop_block' || (omitExternalImages && block.type === 'image_ref' && imgDec?.decision !== 'keep')) {
+      const why = imgDec?.reason ? `: ${imgDec.reason}` : ': external attachment not included in export';
       setAtPointer(events, pointer, { type: 'text', text: `[IMAGE_REMOVED${why}]` });
       applied.push({ action: 'drop_image_block', pointer, imageHash });
     }
@@ -115,8 +128,8 @@ export function applyRedactionsToTrace(preparedEvents, { findings = [], decision
  * 5) Any unreviewed images (unless allowUnreviewedImages is explicitly passed)
  */
 export function verifyStagedTraces({
-  stagedEventsById,
-  stagedFilesById,
+  stagedEventsById = null,
+  stagedFilesById = {},
   state,
   profile,
   policy,
@@ -128,7 +141,19 @@ export function verifyStagedTraces({
   const decisions = state.decisions ?? {};
   const imageDecisions = state.images ?? {};
 
-  for (const [traceId, events] of Object.entries(stagedEventsById)) {
+  const traceIds = stagedEventsById
+    ? Object.keys(stagedEventsById)
+    : Object.keys(stagedFilesById);
+
+  const loadEvents = (traceId) => {
+    if (stagedEventsById && stagedEventsById[traceId]) return stagedEventsById[traceId];
+    const file = stagedFilesById[traceId];
+    return file && fs.existsSync(file) ? parseJsonl(fs.readFileSync(file, 'utf8')) : null;
+  };
+
+  for (const traceId of traceIds) {
+    const events = loadEvents(traceId);
+    if (!events) continue;
     const rec = state.traces?.[traceId];
     const openFindings = (rec?.findings ?? []).filter((f) => effectiveDecision(f, decisions) === 'open');
     if (openFindings.length > 0) {
@@ -187,7 +212,7 @@ export function verifyStagedTraces({
     }
   }
 
-  // Re-run TruffleHog on final staged files
+  // Re-run TruffleHog on final staged files (lazy-loads events only if TruffleHog hits a file)
   let trufflehogChecked = false;
   if (runTrufflehog && Object.keys(stagedFilesById).length > 0) {
     const knownSessionIds = new Set();
@@ -196,7 +221,7 @@ export function verifyStagedTraces({
       if (rec.metadata?.parentId) knownSessionIds.add(rec.metadata.parentId);
       if (rec.metadata?.rootId) knownSessionIds.add(rec.metadata.rootId);
     }
-    const th = runTrufflehogScan(stagedFilesById, stagedEventsById, {
+    const th = runTrufflehogScan(stagedFilesById, loadEvents, {
       allowValues: profile?.allowValues ?? [],
       knownSessionIds: [...knownSessionIds],
     });
@@ -220,7 +245,7 @@ export function verifyStagedTraces({
 
   return {
     ok: errors.length === 0,
-    checkedTraces: Object.keys(stagedEventsById).length,
+    checkedTraces: traceIds.length,
     trufflehogChecked,
     errors,
     warnings,

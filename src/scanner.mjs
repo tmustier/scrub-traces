@@ -68,6 +68,13 @@ const BUILTIN_PATTERNS = [
     captureGroup: 2,
   },
   {
+    rule: 'secret.ephemeral_login_token',
+    category: 'LOGIN_TOKEN',
+    action: 'redact_span',
+    re: /((?:test_copy_login|login[_-]?token|session[_-]?token|sign[_-]?in[_-]?token|magic[_-]?link)[^0-9a-fA-F]{0,48})([0-9a-fA-F]{40,64})\b/gi,
+    captureGroup: 2,
+  },
+  {
     rule: 'pii.email',
     category: 'EMAIL',
     action: 'redact_span',
@@ -95,7 +102,8 @@ const BUILTIN_PATTERNS = [
 function isSyntheticOrAllowed(val, allowSet) {
   if (!val) return true;
   if (allowSet.has(val)) return true;
-  if (/^\[REDACTED_[A-Z0-9_]+\]$/.test(val)) return true;
+  if (/^\[?REDACTED_[A-Za-z0-9_]+\]?$/.test(val)) return true;
+  if (val.includes('[REDACTED_') && val.replace(/\[REDACTED_[A-Za-z0-9_]+\]/g, '').replace(/[\s=;,"'\\/-]+/g, '').length < 8) return true;
   if (/^(?:xxx+|dummy|placeholder|example|fake|test_token|your[-_])/i.test(val)) return true;
   return false;
 }
@@ -253,7 +261,7 @@ export function isTrufflehogAvailable() {
  * Run TruffleHog filesystem scan (--no-verification --json) over prepared JSONL files
  * and map every hit back to exact traceId + JSONPointer + span offsets.
  */
-export function runTrufflehogScan(preparedFilesByTraceId, eventsByTraceId, { allowValues = [], knownSessionIds = [] } = {}) {
+export function runTrufflehogScan(preparedFilesByTraceId, eventsByTraceIdOrLoader, { allowValues = [], knownSessionIds = [] } = {}) {
   const entries = Object.entries(preparedFilesByTraceId);
   if (entries.length === 0) return { available: true, findings: [], rawHitCount: 0, skippedSessionIdHits: 0 };
   if (!isTrufflehogAvailable()) {
@@ -264,12 +272,15 @@ export function runTrufflehogScan(preparedFilesByTraceId, eventsByTraceId, { all
   const sessionIdSet = new Set(knownSessionIds);
   const pathToTraceId = new Map(entries.map(([id, file]) => [path.resolve(file), id]));
   const files = entries.map(([, file]) => path.resolve(file));
+  const loadEvents = typeof eventsByTraceIdOrLoader === 'function'
+    ? eventsByTraceIdOrLoader
+    : (id) => eventsByTraceIdOrLoader?.[id];
 
   // Batch files so argv stays well under OS ARG_MAX
   const findings = [];
   let rawHitCount = 0;
   let skippedSessionIdHits = 0;
-  const BATCH_SIZE = 150;
+  const BATCH_SIZE = 100;
   for (let i = 0; i < files.length; i += BATCH_SIZE) {
     const batch = files.slice(i, i + BATCH_SIZE);
     const res = spawnSync(
@@ -300,7 +311,7 @@ export function runTrufflehogScan(preparedFilesByTraceId, eventsByTraceId, { all
 
       const traceId = pathToTraceId.get(path.resolve(file));
       if (!traceId) continue;
-      const events = eventsByTraceId[traceId];
+      const events = loadEvents(traceId);
       if (!events) continue;
 
       const detector = hit.DetectorName || 'Unknown';
@@ -327,20 +338,34 @@ export function runTrufflehogScan(preparedFilesByTraceId, eventsByTraceId, { all
       for (const m of matches) {
         let idx = m.text.indexOf(raw);
         while (idx !== -1) {
-          findings.push(
-            makeFinding({
-              traceId,
-              pointer: m.pointer,
-              rule: `trufflehog.${detector}`,
-              category: detector.toUpperCase(),
-              action: 'redact_span',
-              reason: `TruffleHog (${detector}) detected potential credential.`,
-              exact: raw,
-              start: idx,
-              end: idx + raw.length,
-              source: 'trufflehog',
-            }),
-          );
+          // Skip matches that fall inside our own [REDACTED_...] placeholder tag
+          const winStart = Math.max(0, idx - 40);
+          const win = m.text.slice(winStart, Math.min(m.text.length, idx + raw.length + 40));
+          const relStart = idx - winStart;
+          const relEnd = relStart + raw.length;
+          let insideRedactedTag = false;
+          for (const tag of win.matchAll(/\[REDACTED_[A-Za-z0-9_]+\]/g)) {
+            if (relStart >= tag.index && relEnd <= tag.index + tag[0].length) {
+              insideRedactedTag = true;
+              break;
+            }
+          }
+          if (!insideRedactedTag) {
+            findings.push(
+              makeFinding({
+                traceId,
+                pointer: m.pointer,
+                rule: `trufflehog.${detector}`,
+                category: detector.toUpperCase(),
+                action: 'redact_span',
+                reason: `TruffleHog (${detector}) detected potential credential.`,
+                exact: raw,
+                start: idx,
+                end: idx + raw.length,
+                source: 'trufflehog',
+              }),
+            );
+          }
           idx = m.text.indexOf(raw, idx + raw.length);
         }
       }

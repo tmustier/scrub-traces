@@ -6,6 +6,7 @@ import { ingestTraces } from './adapters/index.mjs';
 import { stripTrace, routeTrace } from './strip.mjs';
 import { scanEventsDeterministic, runTrufflehogScan, isTrufflehogAvailable, mergeFindings } from './scanner.mjs';
 import { runTriageForTrace, selectAuditSample, triageImageWithVision, triageScannerFindingsWithJev } from './triage/index.mjs';
+import { surgicalReviewTrace } from './surgical.mjs';
 import { verifyStagedTraces, effectiveDecision } from './redactor.mjs';
 import { groupFindings, writeReviewHtml } from './review-ui.mjs';
 import { stageDataset } from './exporter.mjs';
@@ -55,12 +56,14 @@ Commands:
   triage   --workspace <d>                 Run Layer 2 semantic triage (raven-1, jev, raven-1+jev, openai-compat)
            [--backend raven-1|jev|raven-1+jev|openai-compat] [--tiers A,B,C] [--public-repo <owner/repo>]
            [--concurrency <n>] [--limit <n>] [--force] [--vision] [--triage-hits-with-jev]
+  surgical-review --workspace <d>          Run surgical ZDR LLM review ONLY on flagged / Tier C traces
+           [--model <id>] [--public-repo <owner/repo>] [--concurrency <n>] [--limit <n>] [--force]
   findings --workspace <d> [--open-only]   List findings grouped by evidenceHash
   resolve  --workspace <d>                 Record a decision across every occurrence of an evidenceHash or rule
            (--hash <h> | --rule <prefix> | --auto-redact-secrets) --decision redact|drop_block|drop_session|allow [--reason "..."]
   review-ui --workspace <d>                Write self-contained HTML batch-review dashboard
   stage    --workspace <d>                 Apply redactions and build staged/ HF Agent Traces dataset
-           [--repo <owner/dataset>] [--drop-smoke] [--sft]
+           [--repo <owner/dataset>] [--drop-smoke] [--omit-external-images] [--sft]
   verify   --workspace <d>                 Run Layer 4 post-redaction verification gate on staged/
            [--profile <profile.json>] [--allow-unreviewed-images] [--no-trufflehog]
   publish  --workspace <d> --repo <id>     Dry-run HF upload plan (add --go to actually upload)
@@ -167,7 +170,6 @@ export async function runCli(argv) {
 
   if (command === 'scan') {
     const preparedFilesById = {};
-    const eventsById = {};
     let detFindingsCount = 0;
     let uniqueImagesAdded = 0;
 
@@ -176,7 +178,6 @@ export async function runCli(argv) {
       if (!fs.existsSync(file)) continue;
       const events = parseJsonl(fs.readFileSync(file, 'utf8'));
       preparedFilesById[traceId] = file;
-      eventsById[traceId] = events;
 
       const { findings, imageRefs } = scanEventsDeterministic(traceId, events, { profile });
       detFindingsCount += findings.length;
@@ -209,7 +210,11 @@ export async function runCli(argv) {
         if (rec.metadata?.parentId) knownSessionIds.add(rec.metadata.parentId);
         if (rec.metadata?.rootId) knownSessionIds.add(rec.metadata.rootId);
       }
-      trufflehogResult = runTrufflehogScan(preparedFilesById, eventsById, {
+      const loadPrepared = (id) => {
+        const f = preparedFilesById[id];
+        return f && fs.existsSync(f) ? parseJsonl(fs.readFileSync(f, 'utf8')) : null;
+      };
+      trufflehogResult = runTrufflehogScan(preparedFilesById, loadPrepared, {
         allowValues: profile.allowValues,
         knownSessionIds: [...knownSessionIds],
       });
@@ -364,6 +369,112 @@ export async function runCli(argv) {
     return errors > 0 ? 1 : 0;
   }
 
+  if (command === 'surgical-review') {
+    const model = flags.model || process.env.SURGICAL_MODEL || 'anthropic/claude-haiku-5.5';
+    const concurrency = Math.max(1, Number(flags.concurrency || 6));
+    const force = Boolean(flags.force);
+    const limit = flags.limit ? Number(flags.limit) : Infinity;
+    const publicRepos = flags['public-repo']
+      ? String(flags['public-repo']).split(',').map((s) => s.trim()).filter(Boolean)
+      : policy?.taintRouting?.publicProjects ?? [];
+
+    const queue = [];
+    let skippedCached = 0;
+    for (const [traceId, rec] of Object.entries(state.traces)) {
+      const needsReview = Boolean(rec.triage?.flagged) || rec.routing?.tier === 'C';
+      if (!needsReview) continue;
+      const file = path.join(workspaceDir, 'prepared', `${traceId}.jsonl`);
+      if (!fs.existsSync(file)) continue;
+      if (!force && rec.surgicalReview && rec.surgicalReview.preparedHash === rec.preparedHash) {
+        skippedCached++;
+        continue;
+      }
+      queue.push([traceId, rec, file]);
+      if (queue.length >= limit) break;
+    }
+
+    let processed = 0;
+    let errors = 0;
+    let cleanCount = 0;
+    let patchedCount = 0;
+    let droppedCount = 0;
+    let totalPatches = 0;
+    let totalPromptTokens = 0;
+    let totalCompletionTokens = 0;
+    let totalCostUsd = 0;
+    let nextIdx = 0;
+
+    async function worker() {
+      while (nextIdx < queue.length) {
+        const myIdx = nextIdx++;
+        const [traceId, rec, file] = queue[myIdx];
+        const events = parseJsonl(fs.readFileSync(file, 'utf8'));
+        try {
+          const res = await surgicalReviewTrace(traceId, events, rec, policy, { model, publicRepos });
+          rec.surgicalReview = {
+            model: res.model,
+            preparedHash: rec.preparedHash,
+            verdict: res.verdict,
+            reason: res.reason,
+            patchCount: res.patchCount,
+            usage: res.usage,
+            at: new Date().toISOString(),
+          };
+          // Mark triage review findings on this trace as resolved by surgical review
+          for (const f of rec.findings ?? []) {
+            if (f.source === 'raven-1' || f.source === 'jev' || f.source === 'openai-compat') {
+              f.status = 'allowed';
+              f.decisionReason = `Surgical review (${res.verdict}): ${res.reason}`;
+            }
+          }
+          // Merge any surgical patches and their decisions
+          for (const [h, d] of Object.entries(res.decisions)) {
+            state.decisions[h] = d;
+          }
+          const retained = (rec.findings ?? []).filter((f) => f.source !== 'surgical');
+          rec.findings = mergeFindings(retained, res.findings, state.decisions);
+
+          if (res.verdict === 'clean') cleanCount++;
+          else if (res.verdict === 'patch') patchedCount++;
+          else if (res.verdict === 'drop_session') droppedCount++;
+          totalPatches += res.patchCount;
+          totalPromptTokens += res.usage?.prompt_tokens ?? 0;
+          totalCompletionTokens += res.usage?.completion_tokens ?? 0;
+          totalCostUsd += res.usage?.cost ?? 0;
+          processed++;
+        } catch (err) {
+          errors++;
+          rec.surgicalReviewError = { message: String(err?.message ?? err), at: new Date().toISOString() };
+          process.stderr.write(`[surgical-review error] ${traceId}: ${err?.message ?? err}\n`);
+        }
+        if ((processed + errors) % 15 === 0) {
+          saveState(workspaceDir, state);
+          process.stderr.write(`[surgical-review] ${processed + errors}/${queue.length} done (clean=${cleanCount} patch=${patchedCount} drop=${droppedCount} err=${errors} $${totalCostUsd.toFixed(3)})\n`);
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, queue.length)) }, () => worker()));
+    saveState(workspaceDir, state);
+    out(
+      {
+        model,
+        processed,
+        skippedCached,
+        errors,
+        cleanCount,
+        patchedCount,
+        droppedCount,
+        totalPatches,
+        totalPromptTokens,
+        totalCompletionTokens,
+        totalCostUsd: Number(totalCostUsd.toFixed(4)),
+      },
+      flags,
+    );
+    return errors > 0 ? 1 : 0;
+  }
+
   if (command === 'findings') {
     let groups = groupFindings(state);
     if (flags['open-only']) groups = groups.filter((g) => g.status === 'open');
@@ -436,6 +547,7 @@ export async function runCli(argv) {
       repoId: flags.repo || '',
       includeSft: Boolean(flags.sft),
       dropSmoke: Boolean(flags['drop-smoke']),
+      omitExternalImages: Boolean(flags['omit-external-images']),
     });
     out(
       {
@@ -457,16 +569,12 @@ export async function runCli(argv) {
     }
     const manifestRaw = fs.readFileSync(manifestPath, 'utf8');
     const manifest = JSON.parse(manifestRaw);
-    const stagedEventsById = {};
     const stagedFilesById = {};
     for (const s of manifest.sessions) {
-      const full = path.join(stagedRoot, s.file);
-      stagedFilesById[s.id] = full;
-      stagedEventsById[s.id] = parseJsonl(fs.readFileSync(full, 'utf8'));
+      stagedFilesById[s.id] = path.join(stagedRoot, s.file);
     }
 
     const report = verifyStagedTraces({
-      stagedEventsById,
       stagedFilesById,
       state,
       profile,

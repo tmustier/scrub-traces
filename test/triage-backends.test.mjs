@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadPolicy } from '../src/config.mjs';
 import { runTriageForTrace, selectAuditSample, triageImageWithVision, triageScannerFindingsWithJev } from '../src/triage/index.mjs';
+import { surgicalReviewTrace } from '../src/surgical.mjs';
 
 test('raven-1 backend enforces OpenRouter ZDR and maps evidence spans back to canonical pointers', async () => {
   const { policy } = loadPolicy();
@@ -124,4 +125,43 @@ test('OpenAI-compat OSS backend and deduplicated Vision backend keep off-topic n
   const sample = selectAuditSample(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'], 0.2);
   assert.equal(sample.length, 2);
   assert.deepEqual(sample, selectAuditSample(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'], 0.2));
+});
+
+test('Surgical reviewer emits span-level patches with OpenRouter ZDR', async () => {
+  const { policy } = loadPolicy();
+  let captured = null;
+  const mockFetch = async (_url, init) => {
+    captured = JSON.parse(init.body);
+    return {
+      ok: true,
+      json: async () => ({
+        model: 'anthropic/claude-haiku-5.5',
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              verdict: 'patch',
+              reason: 'Billing balance visible in tool output',
+              patches: [{ eventIndex: 1, action: 'redact_span', category: 'BILLING_BALANCE', exact: '-$15.27 USD', reason: 'Personal balance' }],
+            }),
+          },
+        }],
+        usage: { prompt_tokens: 300, completion_tokens: 60, cost: 0.0001 },
+      }),
+    };
+  };
+
+  const events = [
+    { type: 'session', id: 'sr-1', name: 'Cost check' },
+    { type: 'message', message: { role: 'toolResult', toolName: 'bash', content: [{ type: 'text', text: 'Your balance is -$15.27 USD.' }] } },
+  ];
+  const res = await surgicalReviewTrace('sr-1', events, { routing: { tier: 'B', tools: ['bash'] }, findings: [] }, policy, {
+    publicRepos: ['tmustier/cloud-agents'],
+    fetchImpl: mockFetch,
+  });
+
+  assert.equal(captured.provider.data_collection, 'deny');
+  assert.equal(res.verdict, 'patch');
+  assert.equal(res.findings.length, 1);
+  assert.equal(res.findings[0].exact, '-$15.27 USD');
+  assert.equal(res.decisions[res.findings[0].evidenceHash].decision, 'redact_span');
 });

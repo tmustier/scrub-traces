@@ -85,7 +85,7 @@ Agent execution traces prepared and verified with [scrub-traces](https://github.
 /**
  * Apply all resolved decisions and stage final Hugging Face Agent Traces files into <workspace>/staged/.
  */
-export function stageDataset(workspaceDir, state, { policy, repoId = '', includeSft = false, dropSmoke = false } = {}) {
+export function stageDataset(workspaceDir, state, { policy, repoId = '', includeSft = false, dropSmoke = false, omitExternalImages = false } = {}) {
   const stagedRoot = path.join(workspaceDir, 'staged');
   const sessionsDir = path.join(stagedRoot, 'sessions');
   fs.rmSync(stagedRoot, { recursive: true, force: true });
@@ -97,8 +97,21 @@ export function stageDataset(workspaceDir, state, { policy, repoId = '', include
   const dropped = [];
   const sftLines = [];
 
+  const effectiveImageDecisions = { ...(state.images ?? {}) };
+  if (omitExternalImages) {
+    for (const [hash, img] of Object.entries(effectiveImageDecisions)) {
+      if (img.kind === 'image_ref' && img.decision === 'unreviewed') {
+        effectiveImageDecisions[hash] = {
+          ...img,
+          decision: 'drop_block',
+          reason: 'external attachment not included in export',
+        };
+      }
+    }
+  }
+
   for (const [traceId, rec] of Object.entries(state.traces ?? {})) {
-    if (dropSmoke && rec.routing?.smokeCandidate) {
+    if (dropSmoke && (rec.routing?.smokeCandidate || (rec.triage?.smokeScore ?? 0) >= (policy?.triageQuestions?.trivial_smoke_test?.threshold ?? 0.7))) {
       dropped.push({ id: traceId, reason: 'smoke_candidate' });
       continue;
     }
@@ -110,7 +123,8 @@ export function stageDataset(workspaceDir, state, { policy, repoId = '', include
     const res = applyRedactionsToTrace(preparedEvents, {
       findings: rec.findings ?? [],
       decisions: state.decisions ?? {},
-      imageDecisions: state.images ?? {},
+      imageDecisions: effectiveImageDecisions,
+      omitExternalImages,
     });
 
     if (res.dropped) {
