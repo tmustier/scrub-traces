@@ -53,7 +53,8 @@ Commands:
   scan     --workspace <d>                 Run Layer 1 100%-byte deterministic + TruffleHog scan
            [--profile <profile.json>] [--no-trufflehog]
   triage   --workspace <d>                 Run Layer 2 semantic triage (raven-1, jev, raven-1+jev, openai-compat)
-           [--backend raven-1|jev|raven-1+jev|openai-compat] [--tiers A,B,C] [--vision] [--triage-hits-with-jev]
+           [--backend raven-1|jev|raven-1+jev|openai-compat] [--tiers A,B,C] [--public-repo <owner/repo>]
+           [--concurrency <n>] [--limit <n>] [--force] [--vision] [--triage-hits-with-jev]
   findings --workspace <d> [--open-only]   List findings grouped by evidenceHash
   resolve  --workspace <d>                 Record a decision across every occurrence of an evidenceHash or rule
            (--hash <h> | --rule <prefix> | --auto-redact-secrets) --decision redact|drop_block|drop_session|allow [--reason "..."]

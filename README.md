@@ -47,9 +47,12 @@ node bin/scrub-traces.mjs scan \
   --profile ~/.config/scrub-traces/profile.json
 
 # 5. Run cheap semantic triage (raven-1, jev, raven-1+jev, or openai-compat)
+# Pass --public-repo for repos intended to be public so raven-1 doesn't flag them as private third-party code.
 OPENROUTER_API_KEY=... node bin/scrub-traces.mjs triage \
   --workspace /tmp/trace-work \
-  --backend raven-1
+  --backend raven-1 \
+  --public-repo "yourname/your-repo" \
+  --concurrency 10
 
 # 6. Inspect grouped findings & open local batch-review dashboard
 node bin/scrub-traces.mjs findings --workspace /tmp/trace-work --open-only
