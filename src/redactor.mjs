@@ -190,8 +190,15 @@ export function verifyStagedTraces({
   // Re-run TruffleHog on final staged files
   let trufflehogChecked = false;
   if (runTrufflehog && Object.keys(stagedFilesById).length > 0) {
+    const knownSessionIds = new Set();
+    for (const [traceId, rec] of Object.entries(state.traces ?? {})) {
+      knownSessionIds.add(traceId);
+      if (rec.metadata?.parentId) knownSessionIds.add(rec.metadata.parentId);
+      if (rec.metadata?.rootId) knownSessionIds.add(rec.metadata.rootId);
+    }
     const th = runTrufflehogScan(stagedFilesById, stagedEventsById, {
       allowValues: profile?.allowValues ?? [],
+      knownSessionIds: [...knownSessionIds],
     });
     trufflehogChecked = th.available;
     if (!th.available) {

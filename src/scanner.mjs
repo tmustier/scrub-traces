@@ -253,20 +253,22 @@ export function isTrufflehogAvailable() {
  * Run TruffleHog filesystem scan (--no-verification --json) over prepared JSONL files
  * and map every hit back to exact traceId + JSONPointer + span offsets.
  */
-export function runTrufflehogScan(preparedFilesByTraceId, eventsByTraceId, { allowValues = [] } = {}) {
+export function runTrufflehogScan(preparedFilesByTraceId, eventsByTraceId, { allowValues = [], knownSessionIds = [] } = {}) {
   const entries = Object.entries(preparedFilesByTraceId);
-  if (entries.length === 0) return { available: true, findings: [], rawHitCount: 0 };
+  if (entries.length === 0) return { available: true, findings: [], rawHitCount: 0, skippedSessionIdHits: 0 };
   if (!isTrufflehogAvailable()) {
-    return { available: false, findings: [], rawHitCount: 0 };
+    return { available: false, findings: [], rawHitCount: 0, skippedSessionIdHits: 0 };
   }
 
   const allowSet = new Set(allowValues);
+  const sessionIdSet = new Set(knownSessionIds);
   const pathToTraceId = new Map(entries.map(([id, file]) => [path.resolve(file), id]));
   const files = entries.map(([, file]) => path.resolve(file));
 
   // Batch files so argv stays well under OS ARG_MAX
   const findings = [];
   let rawHitCount = 0;
+  let skippedSessionIdHits = 0;
   const BATCH_SIZE = 150;
   for (let i = 0; i < files.length; i += BATCH_SIZE) {
     const batch = files.slice(i, i + BATCH_SIZE);
@@ -289,6 +291,10 @@ export function runTrufflehogScan(preparedFilesByTraceId, eventsByTraceId, { all
       const file = hit?.SourceMetadata?.Data?.Filesystem?.file;
       const raw = hit?.Raw;
       if (!file || typeof raw !== 'string' || raw.length === 0) continue;
+      if (sessionIdSet.has(raw)) {
+        skippedSessionIdHits++;
+        continue;
+      }
       if (isSyntheticOrAllowed(raw, allowSet)) continue;
       rawHitCount++;
 
@@ -341,7 +347,7 @@ export function runTrufflehogScan(preparedFilesByTraceId, eventsByTraceId, { all
     }
   }
 
-  return { available: true, findings, rawHitCount };
+  return { available: true, findings, rawHitCount, skippedSessionIdHits };
 }
 
 /**

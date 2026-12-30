@@ -200,10 +200,17 @@ export async function runCli(argv) {
       }
     }
 
-    let trufflehogResult = { available: false, findings: [], rawHitCount: 0 };
+    let trufflehogResult = { available: false, findings: [], rawHitCount: 0, skippedSessionIdHits: 0 };
     if (!flags['no-trufflehog']) {
+      const knownSessionIds = new Set();
+      for (const [traceId, rec] of Object.entries(state.traces)) {
+        knownSessionIds.add(traceId);
+        if (rec.metadata?.parentId) knownSessionIds.add(rec.metadata.parentId);
+        if (rec.metadata?.rootId) knownSessionIds.add(rec.metadata.rootId);
+      }
       trufflehogResult = runTrufflehogScan(preparedFilesById, eventsById, {
         allowValues: profile.allowValues,
+        knownSessionIds: [...knownSessionIds],
       });
       const byTrace = new Map();
       for (const f of trufflehogResult.findings) {
@@ -223,6 +230,7 @@ export async function runCli(argv) {
         deterministicFindings: detFindingsCount,
         trufflehogAvailable: trufflehogResult.available,
         trufflehogRawHits: trufflehogResult.rawHitCount,
+        trufflehogSkippedSessionIds: trufflehogResult.skippedSessionIdHits ?? 0,
         trufflehogMappedFindings: trufflehogResult.findings.length,
         uniqueFindingGroups: groups.length,
         openFindingGroups: groups.filter((g) => g.status === 'open').length,
