@@ -63,7 +63,7 @@ pretty_name: ${repoId || 'Agent Traces'}
 
 # ${repoId || 'Agent Traces'}
 
-Agent execution traces prepared and verified with [trace-triage](https://github.com/tmustier/trace-triage) (MIT).
+Agent execution traces prepared and verified with [scrub-traces](https://github.com/tmustier/scrub-traces) (MIT).
 
 ## Dataset Summary
 

@@ -65,11 +65,12 @@ export function eventsToTrajectory(events) {
 function buildQuestionsPayload(triageQuestions) {
   const out = {};
   for (const [key, q] of Object.entries(triageQuestions ?? {})) {
-    const item = {
-      type: q.type ?? 'noul',
-      instructions: q.instructions,
-    };
-    if (q.criteria) item.criteria = q.criteria;
+    const type = q.type ?? 'noul';
+    const instructions = typeof q.criteria === 'string' && q.criteria.trim().length > 0
+      ? `${q.instructions} ${q.criteria}`
+      : q.instructions;
+    const item = { type, instructions };
+    if (q.criteria && typeof q.criteria === 'object') item.criteria = q.criteria;
     if (q.options) item.options = q.options;
     if (q.levels) item.levels = q.levels;
     out[key] = item;

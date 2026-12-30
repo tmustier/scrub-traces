@@ -1,4 +1,4 @@
-# trace-triage
+# scrub-traces
 
 Fast, layered privacy triage, surgical in-place redaction, and verified Hugging Face publishing for AI agent traces.
 
@@ -8,7 +8,7 @@ Supports **`cloud-agents`** (SQLite export & JSONL), **Pi** (`~/.pi/agent/sessio
 
 Existing trace-sharing tools tend to be either too conservative (dropping an entire session whenever it contains an image or a single matched string) or too expensive (sending every chunk of every trace through a frontier LLM).
 
-`trace-triage` uses a **5-layer funnel** built around a practical sharing posture:
+`scrub-traces` uses a **5-layer funnel** built around a practical sharing posture:
 - **Keep as many traces intact as possible** — anonymise secrets and personal identifiers in place with stable typed placeholders (`[REDACTED_API_KEY_a1b2c3]`), and drop individual sensitive blocks/images rather than whole chats.
 - **Off-topic ≠ sensitive** — an image or chat about planning a trip to Australia is allowed; personal contact info, booking confirmations, emails, private keys, and living-person PII are flagged.
 - **Zero blind spots** — trajectory triage models like `raven-1` drop low-ranked chunks during projection, so deterministic 100%-byte scanning (TruffleHog + built-in regex/JWT/cookie/base64 checks) and optional `Jev` chunk screening cover every byte.
@@ -29,40 +29,40 @@ Requires Node.js >= 22.5 (for built-in `node:sqlite` and `node:test`). Optional 
 
 ```sh
 # 1. Check your environment
-node bin/trace-triage.mjs doctor
+node bin/scrub-traces.mjs doctor
 
 # 2. Create a private personal profile OUTSIDE git (chmod 600)
-cp examples/profile.example.json ~/.config/trace-triage/profile.json
+cp examples/profile.example.json ~/.config/scrub-traces/profile.json
 
 # 3. Ingest traces (auto-detects cloud-agents SQLite, Pi, Claude Code, Codex)
-node bin/trace-triage.mjs ingest \
+node bin/scrub-traces.mjs ingest \
   --input ./sessions-export.sqlite \
   --project cloud-agents \
-  --profile ~/.config/trace-triage/profile.json \
+  --profile ~/.config/scrub-traces/profile.json \
   --workspace /tmp/trace-work
 
 # 4. Run 100%-byte deterministic + TruffleHog scan
-node bin/trace-triage.mjs scan \
+node bin/scrub-traces.mjs scan \
   --workspace /tmp/trace-work \
-  --profile ~/.config/trace-triage/profile.json
+  --profile ~/.config/scrub-traces/profile.json
 
 # 5. Run cheap semantic triage (raven-1, jev, raven-1+jev, or openai-compat)
-OPENROUTER_API_KEY=... node bin/trace-triage.mjs triage \
+OPENROUTER_API_KEY=... node bin/scrub-traces.mjs triage \
   --workspace /tmp/trace-work \
   --backend raven-1
 
 # 6. Inspect grouped findings & open local batch-review dashboard
-node bin/trace-triage.mjs findings --workspace /tmp/trace-work --open-only
-node bin/trace-triage.mjs review-ui --workspace /tmp/trace-work
+node bin/scrub-traces.mjs findings --workspace /tmp/trace-work --open-only
+node bin/scrub-traces.mjs review-ui --workspace /tmp/trace-work
 
 # 7. Resolve findings (anonymise secrets in place, or resolve specific hashes/rules)
-node bin/trace-triage.mjs resolve --workspace /tmp/trace-work --auto-redact-secrets
-node bin/trace-triage.mjs resolve --workspace /tmp/trace-work --hash <evidenceHash> --decision allow --reason "synthetic fixture"
+node bin/scrub-traces.mjs resolve --workspace /tmp/trace-work --auto-redact-secrets
+node bin/scrub-traces.mjs resolve --workspace /tmp/trace-work --hash <evidenceHash> --decision allow --reason "synthetic fixture"
 
 # 8. Stage, verify exact final bytes, and dry-run Hugging Face upload
-node bin/trace-triage.mjs stage --workspace /tmp/trace-work --repo yourname/cloud-agents-traces --drop-smoke
-node bin/trace-triage.mjs verify --workspace /tmp/trace-work --profile ~/.config/trace-triage/profile.json
-node bin/trace-triage.mjs publish --workspace /tmp/trace-work --repo yourname/cloud-agents-traces
+node bin/scrub-traces.mjs stage --workspace /tmp/trace-work --repo yourname/cloud-agents-traces --drop-smoke
+node bin/scrub-traces.mjs verify --workspace /tmp/trace-work --profile ~/.config/scrub-traces/profile.json
+node bin/scrub-traces.mjs publish --workspace /tmp/trace-work --repo yourname/cloud-agents-traces
 # Add --go once satisfied with the dry-run plan
 ```
 

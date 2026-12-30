@@ -22,10 +22,10 @@ export function publishToHuggingFace(workspaceDir, { repoId, go = false, commitM
   const receiptPath = path.join(stagedRoot, 'verify-receipt.json');
 
   if (!fs.existsSync(manifestPath)) {
-    throw new Error('No staged manifest found. Run `trace-triage stage` first.');
+    throw new Error('No staged manifest found. Run `scrub-traces stage` first.');
   }
   if (!fs.existsSync(receiptPath)) {
-    throw new Error('No verify receipt found. Run `trace-triage verify` before publishing.');
+    throw new Error('No verify receipt found. Run `scrub-traces verify` before publishing.');
   }
 
   const manifest = readJson(manifestPath);
@@ -36,7 +36,7 @@ export function publishToHuggingFace(workspaceDir, { repoId, go = false, commitM
     throw new Error(`Refusing to publish: verification failed with ${receipt.errors?.length ?? 0} error(s).`);
   }
   if (receipt.manifestHash !== currentManifestHash) {
-    throw new Error('Refusing to publish: staged manifest changed since last `verify`. Re-run `trace-triage verify`.');
+    throw new Error('Refusing to publish: staged manifest changed since last `verify`. Re-run `scrub-traces verify`.');
   }
 
   const totalBytes = manifest.sessions.reduce((sum, s) => sum + s.bytes, 0);

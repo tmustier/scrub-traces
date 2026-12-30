@@ -43,7 +43,7 @@ function out(data, flags) {
 }
 
 function printHelp() {
-  return `trace-triage — Layered privacy triage, surgical redaction, and Hugging Face sharing for AI agent traces (MIT)
+  return `scrub-traces — Layered privacy triage, surgical redaction, and Hugging Face sharing for AI agent traces (MIT)
 
 Commands:
   doctor                                   Check Node, SQLite, TruffleHog, HF CLI, and API keys
@@ -443,7 +443,7 @@ export async function runCli(argv) {
     const stagedRoot = path.join(workspaceDir, 'staged');
     const manifestPath = path.join(stagedRoot, 'manifest.json');
     if (!fs.existsSync(manifestPath)) {
-      throw new Error('No staged manifest found. Run `trace-triage stage` first.');
+      throw new Error('No staged manifest found. Run `scrub-traces stage` first.');
     }
     const manifestRaw = fs.readFileSync(manifestPath, 'utf8');
     const manifest = JSON.parse(manifestRaw);
@@ -484,5 +484,5 @@ export async function runCli(argv) {
     return 0;
   }
 
-  throw new Error(`Unknown command "${command}". Run \`trace-triage help\`.`);
+  throw new Error(`Unknown command "${command}". Run \`scrub-traces help\`.`);
 }

@@ -85,7 +85,7 @@ export function writeReviewHtml(workspaceDir, state) {
         <td><code>${esc(g.rule)}</code><div class="sub">${esc(g.sources.join(', '))}</div></td>
         <td><code>${esc(g.preview)}</code><div class="sub">${esc(g.reason)}</div></td>
         <td class="num">${g.count} <span class="sub">(${g.traceCount} traces)</span></td>
-        <td><code>trace-triage resolve --workspace "${esc(workspaceDir)}" --hash ${esc(g.evidenceHash)} --decision redact --reason "anonymise"</code></td>
+        <td><code>scrub-traces resolve --workspace "${esc(workspaceDir)}" --hash ${esc(g.evidenceHash)} --decision redact --reason "anonymise"</code></td>
       </tr>`,
     )
     .join('\n');
@@ -95,7 +95,7 @@ export function writeReviewHtml(workspaceDir, state) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>trace-triage · Batch Review</title>
+<title>scrub-traces · Batch Review</title>
 <style>
   :root { --bg:#fff; --surf:#f6f8fa; --line:#d8dee4; --txt:#1f2328; --mut:#59636e; --acc:#0969da; --pos:#1a7f37; --warn:#9a6700; --neg:#cf222e; }
   @media (prefers-color-scheme: dark) {
@@ -115,7 +115,7 @@ export function writeReviewHtml(workspaceDir, state) {
 </style>
 </head>
 <body>
-  <h1>trace-triage · Batch Review</h1>
+  <h1>scrub-traces · Batch Review</h1>
   <div class="sub">Workspace: ${esc(workspaceDir)} · Generated ${esc(new Date().toISOString())} · Raw secrets are masked to short previews.</div>
 
   <div class="grid">

@@ -52,10 +52,13 @@ export async function screenChunksWithJev(traceId, events, policy, options = {})
   const questions = {};
   for (const [k, q] of Object.entries(policy.triageQuestions ?? {})) {
     if (k === 'trivial_smoke_test') continue;
+    const instructions = typeof q.criteria === 'string' && q.criteria.trim().length > 0
+      ? `${q.instructions} ${q.criteria}`
+      : q.instructions;
     questions[k] = {
       type: 'noul',
-      instructions: q.instructions,
-      ...(q.criteria ? { criteria: q.criteria } : {}),
+      instructions,
+      ...(q.criteria && typeof q.criteria === 'object' ? { criteria: q.criteria } : {}),
     };
   }
 
@@ -109,8 +112,7 @@ export async function triageScannerFindingsWithJev(findings, eventsByTraceId, op
   const questions = {
     real_secret: {
       type: 'noul',
-      instructions: 'Does this matched string look like a real live credential, private key, session token, or real personal email?',
-      criteria: 'Answer yes for real credentials or personal emails. Answer no for git commit SHAs, test fixtures, example/dummy placeholders, or public open-source code hashes.',
+      instructions: 'Does this matched string look like a real live credential, private key, session token, or real personal email? Answer yes for real credentials or personal emails. Answer no for git commit SHAs, test fixtures, example/dummy placeholders, or public open-source code hashes.',
     },
   };
 

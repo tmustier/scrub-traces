@@ -10,7 +10,7 @@ export { triageWithRaven1, screenChunksWithJev, triageScannerFindingsWithJev, tr
  * Deterministic reproducible audit sample selector so a configurable percentage (default 3%)
  * of auto-cleared traces is routed to deep verification to measure real-world false negatives.
  */
-export function selectAuditSample(clearedTraceIds, rate = 0.03, seed = 'trace-triage-audit-v1') {
+export function selectAuditSample(clearedTraceIds, rate = 0.03, seed = 'scrub-traces-audit-v1') {
   if (!clearedTraceIds.length || rate <= 0) return [];
   const sorted = [...clearedTraceIds].sort();
   const count = Math.max(1, Math.round(sorted.length * rate));

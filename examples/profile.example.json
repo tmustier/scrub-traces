@@ -1,5 +1,5 @@
 {
-  "$comment": "Keep your real profile.json OUTSIDE any git repository (e.g. ~/.config/trace-triage/profile.json, chmod 600).",
+  "$comment": "Keep your real profile.json OUTSIDE any git repository (e.g. ~/.config/scrub-traces/profile.json, chmod 600).",
   "owner": {
     "publicHandle": "your-github-handle",
     "keepPublicHandle": true

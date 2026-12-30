@@ -1,5 +1,5 @@
 {
-  "name": "trace-triage",
+  "name": "scrub-traces",
   "version": "0.1.0",
   "description": "Fast, layered privacy triage, surgical redaction, and Hugging Face publishing for AI agent traces (cloud-agents, Pi, Claude Code, Codex).",
   "license": "MIT",
@@ -8,11 +8,11 @@
     "node": ">=22.5.0"
   },
   "bin": {
-    "trace-triage": "./bin/trace-triage.mjs"
+    "scrub-traces": "./bin/scrub-traces.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "doctor": "node bin/trace-triage.mjs doctor"
+    "doctor": "node bin/scrub-traces.mjs doctor"
   },
   "keywords": [
     "agent-traces",
