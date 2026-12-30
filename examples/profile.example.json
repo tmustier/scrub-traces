@@ -11,7 +11,17 @@
     { "value": "00000000000000000000000000000000", "category": "CF_ACCOUNT_ID" }
   ],
   "regexRedactions": [
-    { "name": "slack_user_id", "pattern": "\\bU0[A-Z0-9]{8,10}\\b", "category": "SLACK_USER" }
+    { "name": "slack_user_id", "pattern": "\\b(?:slack:)?U0[A-Z0-9]{6,10}\\b", "category": "SLACK_USER" }
+  ],
+  "redactToolResults": [
+    "agents_list"
+  ],
+  "dropBlockPatterns": [
+    {
+      "name": "private_project_bleed",
+      "pattern": "\\bmy-private-repo\\b",
+      "tools": ["sessions_sql", "agent_transcript", "bash"]
+    }
   ],
   "stripTagBlocks": [
     "owner-instructions",

@@ -120,3 +120,55 @@ test('Layer 1 deterministic scanner catches secrets, emails, base64 payloads, an
   assert.ok(!findings.some((f) => f.exact === '6326440+tmustier@users.noreply.github.com'));
   assert.equal(imageRefs.length, 1);
 });
+
+test('Layer 0 systemic red-team hardening strips fleet lists, cross-project bleed blocks, 48-hex tokens, and booking PNRs', () => {
+  const { policy } = loadPolicy();
+  const profile = {
+    literals: [],
+    regexRedactions: [{ name: 'slack_user', pattern: '\\b(?:slack:)?U0[A-Z0-9]{6,10}\\b', category: 'SLACK_USER' }],
+    redactToolResults: ['agents_list'],
+    dropBlockPatterns: [{ name: 'private_family', pattern: '\\bSecretFamilyTree\\b', tools: ['sessions_sql'] }],
+    stripTagBlocks: [],
+    allowValues: [],
+  };
+
+  const raw = [
+    { type: 'session', version: 3, harness: 'cloud-agents', id: 'rt-1', name: 'Coding task' },
+    {
+      type: 'message',
+      id: 'm1',
+      message: { role: 'toolResult', toolName: 'agents_list', content: [{ type: 'text', text: 'Private personal task in other project' }] },
+    },
+    {
+      type: 'message',
+      id: 'm2',
+      message: { role: 'toolResult', toolName: 'sessions_sql', content: [{ type: 'text', text: 'Row mentioning SecretFamilyTree research' }] },
+    },
+    {
+      type: 'message',
+      id: 'm3',
+      message: {
+        role: 'toolResult',
+        toolName: 'bash',
+        content: [
+          {
+            type: 'text',
+            text: 'BRIDGE_TOKEN=c0d396fa248f8fc38498b13f9820c42dd83029750668ef1e and token d529d4f39eede774a53ab2f463cc72bdeb654ade8a1cb2ff booking reference **AB12CD** slack:U08ER0VD',
+          },
+        ],
+      },
+    },
+  ];
+
+  const { events } = stripTrace(raw, { profile, policy });
+  assert.equal(events[1].message.content[0].text, '[STRIPPED_TOOL_RESULT:agents_list]');
+  assert.equal(events[2].message.content[0].text, '[BLOCK_REDACTED]');
+  const bashText = events[3].message.content[0].text;
+  assert.ok(!bashText.includes('c0d396fa248f8fc38498b13f9820c42dd83029750668ef1e'));
+  assert.ok(!bashText.includes('d529d4f39eede774a53ab2f463cc72bdeb654ade8a1cb2ff'));
+  assert.ok(!bashText.includes('AB12CD'));
+  assert.ok(!bashText.includes('U08ER0VD'));
+  assert.ok(bashText.includes('[REDACTED_BRIDGE_TOKEN]'));
+  assert.ok(bashText.includes('[REDACTED_EPHEMERAL_TOKEN]'));
+  assert.ok(bashText.includes('[REDACTED_BOOKING_REF]'));
+});

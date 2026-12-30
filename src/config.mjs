@@ -66,6 +66,8 @@ export function loadProfile(profilePath) {
       literals: [],
       regexRedactions: [],
       stripTagBlocks: ['owner-instructions', 'secrets', 'added-connectors', 'available_skills', 'google_workspaces'],
+      redactToolResults: ['agents_list'],
+      dropBlockPatterns: [],
       privateInstructionFiles: [],
       allowValues: ['set-by-cloud-agents'],
     };
@@ -86,6 +88,8 @@ export function loadProfile(profilePath) {
     literals: (raw.literals ?? []).filter((l) => l && typeof l.value === 'string' && l.value.length > 0),
     regexRedactions: raw.regexRedactions ?? [],
     stripTagBlocks: raw.stripTagBlocks ?? ['owner-instructions', 'secrets', 'added-connectors', 'available_skills', 'google_workspaces'],
+    redactToolResults: raw.redactToolResults ?? ['agents_list'],
+    dropBlockPatterns: raw.dropBlockPatterns ?? [],
     privateTexts,
     allowValues: raw.allowValues ?? ['set-by-cloud-agents'],
   };

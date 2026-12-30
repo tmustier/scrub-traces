@@ -83,10 +83,53 @@ export function stripTrace(rawEvents, { profile, policy }) {
     'available_skills',
     'google_workspaces',
   ];
+  const redactToolResults = new Set(profile?.redactToolResults ?? ['agents_list']);
+  const dropBlockPatterns = (profile?.dropBlockPatterns ?? []).map((p) => ({
+    name: p.name || 'pattern',
+    re: new RegExp(p.pattern, p.flags ?? 'i'),
+    tools: p.tools ? new Set(p.tools) : new Set(['sessions_sql', 'agent_transcript', 'agents_list', 'bash']),
+    roles: p.roles ? new Set(p.roles) : null,
+  }));
+
+  // 0a. Strip noisy cross-project fleet tool results (e.g. agents_list) and pattern-matched leaked blocks
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    if (ev?.type !== 'message' || !ev.message || !Array.isArray(ev.message.content)) continue;
+    const role = ev.message.role;
+    const toolName = ev.message.toolName ?? null;
+
+    if (role === 'toolResult' && toolName && redactToolResults.has(toolName)) {
+      const hadText = ev.message.content.some((p) => p?.type === 'text' && p.text !== `[STRIPPED_TOOL_RESULT:${toolName}]`);
+      if (hadText) {
+        ev.message.content = [{ type: 'text', text: `[STRIPPED_TOOL_RESULT:${toolName}]` }];
+        changes.push({ rule: `strip.tool_result.${toolName}`, pointer: `/${i}` });
+      }
+      continue;
+    }
+
+    if (dropBlockPatterns.length > 0) {
+      const joined = ev.message.content
+        .filter((p) => p?.type === 'text' && typeof p.text === 'string')
+        .map((p) => p.text)
+        .join('\n');
+      if (joined && joined !== '[BLOCK_REDACTED]') {
+        for (const rule of dropBlockPatterns) {
+          const toolAllowed = rule.tools.has('*') || (toolName && rule.tools.has(toolName));
+          const roleAllowed = !rule.roles || rule.roles.has(role);
+          if ((toolAllowed || (rule.roles && roleAllowed)) && rule.re.test(joined)) {
+            ev.message.content = [{ type: 'text', text: '[BLOCK_REDACTED]' }];
+            changes.push({ rule: `strip.drop_block.${rule.name}`, pointer: `/${i}` });
+            break;
+          }
+        }
+      }
+    }
+  }
+
   const literals = [...(profile?.literals ?? [])].sort((a, b) => b.value.length - a.value.length);
   const regexRules = (profile?.regexRedactions ?? []).map((r) => ({
     ...r,
-    re: new RegExp(r.pattern, 'g'),
+    re: new RegExp(r.pattern, r.flags ?? 'g'),
   }));
   const privateTexts = profile?.privateTexts ?? [];
 
@@ -132,6 +175,37 @@ export function stripTrace(rawEvents, { profile, policy }) {
     if (nextOauth !== text) {
       changes.push({ rule: 'strip.auth_query_param', pointer });
       text = nextOauth;
+    }
+
+    // Ephemeral container bridge tokens & 40-64 char hex login tokens
+    const nextBridge = text.replace(
+      /(\bBRIDGE_TOKEN\s*[:=]\s*["']?)[0-9a-f]{32,64}\b/gi,
+      '$1[REDACTED_BRIDGE_TOKEN]',
+    );
+    if (nextBridge !== text) {
+      changes.push({ rule: 'strip.bridge_token', pointer });
+      text = nextBridge;
+    }
+
+    const nextHexTok = text.replace(
+      /(\b(?:and\s+token|token)\s*[:=\s]\s*["']?)[0-9a-f]{40,64}\b/gi,
+      '$1[REDACTED_EPHEMERAL_TOKEN]',
+    );
+    if (nextHexTok !== text) {
+      changes.push({ rule: 'strip.ephemeral_hex_token', pointer });
+      text = nextHexTok;
+    }
+
+    // Booking confirmation / PNR codes (e.g. "booking reference **NGGJBP**")
+    const nextPnr = text.replace(
+      /(\b(?:booking\s+reference|confirmation\s+(?:code|number)|pnr)\s*[:#]?\s*\*{0,2})([A-Z0-9]{5,8})\b/g,
+      (full, prefix, code) => (/^[A-Z]{5,8}$/.test(code) || (/[A-Z]/.test(code) && /\d/.test(code)))
+        ? `${prefix}[REDACTED_BOOKING_REF]`
+        : full,
+    );
+    if (nextPnr !== text) {
+      changes.push({ rule: 'strip.booking_ref', pointer });
+      text = nextPnr;
     }
 
     // Private Tailscale tailnet hostnames (*.ts.net)
