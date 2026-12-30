@@ -91,42 +91,85 @@ function extractEvidenceSpans(entry, indexMap) {
   const spans = [];
   const list = Array.isArray(entry?.evidence) ? entry.evidence : [];
   for (const ev of list) {
-    const sources = Array.isArray(ev?.sources) ? ev.sources : [];
+    const sources = Array.isArray(ev?.sources) && ev.sources.length > 0
+      ? ev.sources
+      : Array.isArray(ev?.native_sources)
+        ? ev.native_sources
+        : [];
     if (sources.length === 0) {
-      spans.push({ eventIndex: null, text: ev?.text ?? null, start: null, end: null });
+      spans.push({ eventIndex: null, text: ev?.text ?? null, start: null, end: null, evidenceScore: ev?.score ?? null });
       continue;
     }
     for (const src of sources) {
-      const trajIdx = Array.isArray(src.path) && typeof src.path[0] === 'number' ? src.path[0] : null;
-      const eventIndex = trajIdx != null && trajIdx < indexMap.length ? indexMap[trajIdx] : null;
+      const trajIdx = typeof src.message === 'number'
+        ? src.message
+        : Array.isArray(src.path) && typeof src.path[0] === 'number'
+          ? src.path[0]
+          : null;
+      const eventIndex = trajIdx != null && trajIdx >= 0 && trajIdx < indexMap.length ? indexMap[trajIdx] : null;
       spans.push({
         eventIndex,
         text: ev?.text ?? null,
         start: typeof src.start === 'number' ? src.start : null,
         end: typeof src.end === 'number' ? src.end : null,
+        evidenceScore: typeof ev?.score === 'number' ? ev.score : null,
       });
     }
   }
   return spans;
 }
 
+async function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function fetchWithRetry(fetchFn, url, init, { retries = 4 } = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetchFn(url, init);
+      if (res.ok) return res;
+      const errText = await res.text().catch(() => '');
+      const retryable = res.status === 429 || res.status >= 500;
+      if (!retryable || attempt === retries) {
+        if (res.status === 401) {
+          throw new Error(`raven-1 HTTP 401 (check OPENROUTER_API_KEY): ${errText.slice(0, 300)}`);
+        }
+        throw new Error(`raven-1 HTTP ${res.status}: ${errText.slice(0, 400)}`);
+      }
+      lastErr = new Error(`raven-1 HTTP ${res.status}: ${errText.slice(0, 200)}`);
+    } catch (err) {
+      if (attempt === retries || String(err?.message).includes('HTTP 4')) throw err;
+      lastErr = err;
+    }
+    const backoff = Math.min(15_000, 750 * 2 ** attempt + Math.floor(Math.random() * 400));
+    await sleep(backoff);
+  }
+  throw lastErr;
+}
+
 /**
  * Evaluate a single trace with LangChain raven-1 via OpenRouter Decisions API (or custom endpoint).
  * Enforces Zero Data Retention (ZDR) on OpenRouter by default.
+ * Supports both direct OPENROUTER_API_KEY and transparent proxy injection (no key in env).
  */
 export async function triageWithRaven1(traceId, events, policy, options = {}) {
   const apiKey = options.apiKey ?? process.env.OPENROUTER_API_KEY;
-  if (!apiKey && !options.fetchImpl) {
-    throw new Error('OPENROUTER_API_KEY is required for raven-1 triage.');
-  }
-
   const endpoint = options.endpoint ?? process.env.RAVEN1_ENDPOINT ?? DEFAULT_RAVEN1_ENDPOINT;
   const model = options.model ?? process.env.RAVEN1_MODEL ?? DEFAULT_RAVEN1_MODEL;
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
 
   const { trajectory, indexMap } = eventsToTrajectory(events);
   if (trajectory.length === 0) {
-    return { backend: 'raven-1', scores: {}, flaggedQuestions: [], findings: [], smokeScore: 1 };
+    return {
+      backend: 'raven-1',
+      model,
+      scores: {},
+      flaggedQuestions: [],
+      findings: [],
+      smokeScore: 1,
+      usage: { input_tokens: 0, cost: 0 },
+    };
   }
 
   const questions = buildQuestionsPayload(policy.triageQuestions);
@@ -137,22 +180,27 @@ export async function triageWithRaven1(traceId, events, policy, options = {}) {
     ...(endpoint.includes('openrouter.ai') ? { provider: { data_collection: 'deny' } } : {}),
   };
 
-  const res = await fetchFn(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+  const res = await fetchWithRetry(
+    fetchFn,
+    endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+      },
+      body: JSON.stringify(body),
     },
-    body: JSON.stringify(body),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`raven-1 HTTP ${res.status}: ${errText.slice(0, 400)}`);
-  }
+    { retries: options.retries ?? 4 },
+  );
 
   const data = await res.json();
   const answers = data.answers ?? data.results ?? data.decisions ?? data;
+  const usage = {
+    input_tokens: data?.usage?.input_tokens ?? 0,
+    output_tokens: data?.usage?.output_tokens ?? 0,
+    cost: data?.usage?.cost ?? 0,
+  };
 
   const scores = {};
   const flaggedQuestions = [];
@@ -206,10 +254,11 @@ export async function triageWithRaven1(traceId, events, policy, options = {}) {
 
   return {
     backend: 'raven-1',
-    model,
+    model: data.model ?? model,
     scores,
     smokeScore: scores.trivial_smoke_test ?? 0,
     flaggedQuestions,
     findings,
+    usage,
   };
 }

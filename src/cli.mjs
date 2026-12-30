@@ -245,29 +245,71 @@ export async function runCli(argv) {
   if (command === 'triage') {
     const backend = flags.backend || 'raven-1';
     const wantedTiers = new Set(String(flags.tiers || 'A,B,C').split(',').map((s) => s.trim().toUpperCase()));
-    const clearedIds = [];
-    let processed = 0;
-    let flaggedTraces = 0;
+    const concurrency = Math.max(1, Number(flags.concurrency || 8));
+    const force = Boolean(flags.force);
+    const limit = flags.limit ? Number(flags.limit) : Infinity;
 
+    const queue = [];
+    let skippedCached = 0;
     for (const [traceId, rec] of Object.entries(state.traces)) {
       if (!wantedTiers.has(rec.routing?.tier ?? 'B')) continue;
       const file = path.join(workspaceDir, 'prepared', `${traceId}.jsonl`);
       if (!fs.existsSync(file)) continue;
-      const events = parseJsonl(fs.readFileSync(file, 'utf8'));
+      if (!force && rec.triage && rec.triage.backend === backend && rec.triage.preparedHash === rec.preparedHash) {
+        skippedCached++;
+        continue;
+      }
+      queue.push([traceId, rec, file]);
+      if (queue.length >= limit) break;
+    }
 
-      const res = await runTriageForTrace(traceId, events, policy, { backend });
-      rec.triage = {
-        backend: res.backend,
-        smokeScore: res.smokeScore,
-        flagged: res.flagged,
-        runs: res.runs,
-        at: new Date().toISOString(),
-      };
-      rec.findings = mergeFindings(rec.findings, res.findings, state.decisions);
-      processed++;
+    let processed = 0;
+    let errors = 0;
+    let totalInputTokens = 0;
+    let totalCostUsd = 0;
+    let nextIdx = 0;
 
-      const hasOpen = rec.findings.some((f) => effectiveDecision(f, state.decisions) === 'open');
-      if (res.flagged || hasOpen) flaggedTraces++;
+    async function worker() {
+      while (nextIdx < queue.length) {
+        const myIdx = nextIdx++;
+        const [traceId, rec, file] = queue[myIdx];
+        const events = parseJsonl(fs.readFileSync(file, 'utf8'));
+        try {
+          const res = await runTriageForTrace(traceId, events, policy, { backend });
+          rec.triage = {
+            backend: res.backend,
+            preparedHash: rec.preparedHash,
+            smokeScore: res.smokeScore,
+            flagged: res.flagged,
+            runs: res.runs,
+            at: new Date().toISOString(),
+          };
+          rec.findings = mergeFindings(rec.findings, res.findings, state.decisions);
+          for (const run of res.runs ?? []) {
+            totalInputTokens += run.usage?.input_tokens ?? 0;
+            totalCostUsd += run.usage?.cost ?? 0;
+          }
+          processed++;
+        } catch (err) {
+          errors++;
+          rec.triageError = { backend, message: String(err?.message ?? err), at: new Date().toISOString() };
+          process.stderr.write(`[triage error] ${traceId}: ${err?.message ?? err}\n`);
+        }
+        if ((processed + errors) % 25 === 0) {
+          saveState(workspaceDir, state);
+          process.stderr.write(`[triage] ${processed + errors}/${queue.length} done (${errors} errors, ${(totalInputTokens / 1e6).toFixed(2)}M tokens)\n`);
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, Math.max(1, queue.length)) }, () => worker()));
+
+    const clearedIds = [];
+    let flaggedTraces = 0;
+    for (const [traceId, rec] of Object.entries(state.traces)) {
+      if (!rec.triage) continue;
+      const hasOpen = (rec.findings ?? []).some((f) => effectiveDecision(f, state.decisions) === 'open');
+      if (rec.triage.flagged || hasOpen) flaggedTraces++;
       else clearedIds.push(traceId);
     }
 
@@ -297,6 +339,10 @@ export async function runCli(argv) {
       {
         backend,
         processed,
+        skippedCached,
+        errors,
+        totalInputTokens,
+        totalCostUsd: Number(totalCostUsd.toFixed(4)),
         flaggedTraces,
         autoCleared: clearedIds.length,
         auditSampleSize: state.auditSample.length,
@@ -305,7 +351,7 @@ export async function runCli(argv) {
       },
       flags,
     );
-    return 0;
+    return errors > 0 ? 1 : 0;
   }
 
   if (command === 'findings') {

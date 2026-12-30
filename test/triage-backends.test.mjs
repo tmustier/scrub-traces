@@ -11,10 +11,11 @@ test('raven-1 backend enforces OpenRouter ZDR and maps evidence spans back to ca
     return {
       ok: true,
       json: async () => ({
+        model: 'langchain/raven-1-20261208',
         answers: {
           private_comms: {
             noul: 0.91,
-            evidence: [{ text: 'Dear Alice, attached is my invoice', sources: [{ path: [1, 'content'], start: 0, end: 34 }] }],
+            evidence: [{ text: 'Dear Alice, attached is my invoice', sources: [{ message: 1, path: ['content'], start: 0, end: 34 }] }],
           },
           personal_pii_or_financial: { noul: 0.05 },
           secrets_or_auth: { noul: 0.02 },
@@ -22,6 +23,7 @@ test('raven-1 backend enforces OpenRouter ZDR and maps evidence spans back to ca
           living_person_privacy: { noul: 0.1 },
           trivial_smoke_test: { noul: 0.01 },
         },
+        usage: { input_tokens: 120, output_tokens: 0, cost: 0 },
       }),
     };
   };
