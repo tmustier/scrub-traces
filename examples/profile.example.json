@@ -1,0 +1,28 @@
+{
+  "$comment": "Keep your real profile.json OUTSIDE any git repository (e.g. ~/.config/trace-triage/profile.json, chmod 600).",
+  "owner": {
+    "publicHandle": "your-github-handle",
+    "keepPublicHandle": true
+  },
+  "literals": [
+    { "value": "me@example.com", "category": "EMAIL" },
+    { "value": "+1-555-0100", "category": "PHONE" },
+    { "value": "123 Example Street", "category": "ADDRESS" },
+    { "value": "00000000000000000000000000000000", "category": "CF_ACCOUNT_ID" }
+  ],
+  "regexRedactions": [
+    { "name": "slack_user_id", "pattern": "\\bU0[A-Z0-9]{8,10}\\b", "category": "SLACK_USER" }
+  ],
+  "stripTagBlocks": [
+    "owner-instructions",
+    "secrets",
+    "added-connectors",
+    "available_skills",
+    "google_workspaces"
+  ],
+  "privateInstructionFiles": [],
+  "allowValues": [
+    "set-by-cloud-agents",
+    "test-token-do-not-use"
+  ]
+}

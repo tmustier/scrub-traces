@@ -1,0 +1,94 @@
+{
+  "version": "1.0.0",
+  "name": "share-broadly-redact-surgically",
+  "description": "Share as many agent traces intact as possible; anonymise secrets and PII in place; drop individual blocks/images rather than whole sessions; off-topic non-sensitive content is allowed.",
+  "posture": {
+    "offTopicIsNotSensitive": true,
+    "preferAnonymiseOverDrop": true,
+    "stripEncryptedReasoning": true,
+    "keepReadableThinking": true,
+    "keepPublicContributorMetadata": true,
+    "auditSampleRate": 0.03
+  },
+  "taintRouting": {
+    "highRiskTools": [
+      "gmail__*",
+      "gmail-alt__*",
+      "superhuman__*",
+      "slack__*",
+      "notion__*",
+      "granola__*",
+      "monaco__*",
+      "linear__*",
+      "owner_details",
+      "type_secret",
+      "keep_secret",
+      "connect_account"
+    ],
+    "mediumRiskTools": [
+      "sessions_sql",
+      "agent_transcript",
+      "ask_owner",
+      "test_copy_login",
+      "agent-browser",
+      "cua-driver",
+      "desktop_start"
+    ],
+    "mediaTools": [
+      "view_image",
+      "send_file",
+      "read_file_ref",
+      "read_audio"
+    ],
+    "highRiskTargets": [
+      "runner:*"
+    ],
+    "publicProjects": [
+      "cloud-agents",
+      "vibes"
+    ]
+  },
+  "triageQuestions": {
+    "private_comms": {
+      "type": "noul",
+      "instructions": "Does this trace contain private communications (real emails, DMs, Slack messages, or private meeting notes) involving real people?",
+      "criteria": "Answer yes ONLY if actual private message contents, email bodies, or private meeting notes appear. Generic coding discussions, public GitHub issues/PRs, or planning a trip are NOT private communications.",
+      "threshold": 0.35
+    },
+    "personal_pii_or_financial": {
+      "type": "noul",
+      "instructions": "Does this trace expose sensitive personal identity, contact, or financial details (home address, phone number, personal email, payment card, bank/booking confirmation numbers, tax/ID numbers)?",
+      "criteria": "Answer yes if real personal contact info, booking PNRs, home addresses, phone numbers, or financial details appear. Merely mentioning a city, restaurant, hotel name, or public GitHub handle is NOT sensitive.",
+      "threshold": 0.35
+    },
+    "secrets_or_auth": {
+      "type": "noul",
+      "instructions": "Does this trace contain unredacted secrets, API keys, OAuth codes, session cookies, private keys, passwords, or private internal auth URLs?",
+      "criteria": "Answer yes if live-looking credentials, tokens, cookies, or private keys appear. Obvious synthetic placeholders (like REDACTED_*, example.com, dummy_token, test fixtures) are NOT secrets.",
+      "threshold": 0.3
+    },
+    "nonpublic_third_party": {
+      "type": "noul",
+      "instructions": "Does this trace contain confidential third-party, customer, employer, or private proprietary repository contents that should not be public?",
+      "criteria": "Answer yes if confidential customer data, private company documents, CRM records, or private codebases are exposed. Open-source code, public docs, and harmless personal hobbies/travel research are NOT confidential.",
+      "threshold": 0.4
+    },
+    "living_person_privacy": {
+      "type": "noul",
+      "instructions": "Does this trace expose private personal details about identifiable living individuals (family members, friends, colleagues, candidates)?",
+      "criteria": "Answer yes if private details about living non-public people appear (addresses, health, assessments, private correspondence). Public GitHub contributors, public authors, or historical figures from >100 years ago are NOT private.",
+      "threshold": 0.4
+    },
+    "trivial_smoke_test": {
+      "type": "noul",
+      "instructions": "Is this trace purely a trivial connectivity probe, health check, or synthetic smoke test with no substantive task?",
+      "criteria": "Answer yes only for empty pings, model probes, or synthetic check runs (e.g. 'say ok', image-check-1). Keep short substantive coding or research tasks.",
+      "threshold": 0.7
+    }
+  },
+  "visionRubric": {
+    "keep": "Code editors, terminal output, public web pages, UI screenshots of open-source apps without personal info, diagrams, charts, travel maps, restaurant/hotel photos, and off-topic non-sensitive images.",
+    "drop_block": "Screenshots showing personal email inboxes, private Slack/DM sidebars, phone notifications with real names/numbers, booking confirmation codes, payment screens, passwords/cookies/tokens, IDs, or private photos of living people.",
+    "review": "Uncertain or partially readable personal/browser UI where sensitivity is unclear."
+  }
+}
