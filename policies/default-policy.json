@@ -51,33 +51,33 @@
   "triageQuestions": {
     "private_comms": {
       "type": "noul",
-      "instructions": "Does this trace contain private communications (real emails, DMs, Slack messages, or private meeting notes) involving real people?",
-      "criteria": "Answer yes ONLY if actual private message contents, email bodies, or private meeting notes appear. Generic coding discussions, public GitHub issues/PRs, or planning a trip are NOT private communications.",
-      "threshold": 0.35
+      "instructions": "Does this trace contain actual private communications (real email bodies, private DMs, private Slack threads, or private meeting notes) involving real people?",
+      "criteria": "Answer yes ONLY if real private correspondence or meeting notes appear verbatim or summarized in detail. Coding discussions, agent-to-agent handoffs, public GitHub issues/PRs, or travel planning are NOT private communications.",
+      "threshold": 0.45
     },
     "personal_pii_or_financial": {
       "type": "noul",
-      "instructions": "Does this trace expose sensitive personal identity, contact, or financial details (home address, phone number, personal email, payment card, bank/booking confirmation numbers, tax/ID numbers)?",
-      "criteria": "Answer yes if real personal contact info, booking PNRs, home addresses, phone numbers, or financial details appear. Merely mentioning a city, restaurant, hotel name, or public GitHub handle is NOT sensitive.",
-      "threshold": 0.35
+      "instructions": "Does this trace expose sensitive personal identity, contact, or financial details (home address, phone number, personal email address, payment card, billing balance/invoice, booking confirmation PNR, tax/ID numbers)?",
+      "criteria": "Answer yes if real personal contact info, booking PNRs, home addresses, phone numbers, real account billing balances, or financial details appear. Merely mentioning the owner's public name/handle, a city, restaurant, hotel name, or synthetic test data is NOT sensitive.",
+      "threshold": 0.45
     },
     "secrets_or_auth": {
       "type": "noul",
-      "instructions": "Does this trace contain unredacted secrets, API keys, OAuth codes, session cookies, private keys, passwords, or private internal auth URLs?",
-      "criteria": "Answer yes if live-looking credentials, tokens, cookies, or private keys appear. Obvious synthetic placeholders (like REDACTED_*, example.com, dummy_token, test fixtures) are NOT secrets.",
-      "threshold": 0.3
+      "instructions": "Does this trace leak an actual live secret VALUE (real API key, OAuth code, session cookie, private key, password, or live auth token)?",
+      "criteria": "Answer yes ONLY if a real credential/token/cookie VALUE is exposed in the trace. Source code, docs, or unit tests that merely implement authentication, login flows, or secret management — or synthetic/redacted placeholders ([REDACTED_*], example.com, dummy_token, set-by-cloud-agents) — are NOT leaked secrets.",
+      "threshold": 0.5
     },
     "nonpublic_third_party": {
       "type": "noul",
-      "instructions": "Does this trace contain confidential third-party, customer, employer, or private proprietary repository contents that should not be public?",
-      "criteria": "Answer yes if confidential customer data, private company documents, CRM records, or private codebases are exposed. Open-source code, public docs, and harmless personal hobbies/travel research are NOT confidential.",
-      "threshold": 0.4
+      "instructions": "Does this trace expose confidential third-party, customer, employer, or OTHER private repository contents (outside {{PUBLIC_REPOS}})?",
+      "criteria": "Code, prompts, tests, and discussions about {{PUBLIC_REPOS}} are INTENDED TO BE PUBLIC and must NOT be flagged even if the trace calls that repo private. Answer yes ONLY if confidential customer/employer data, CRM records, private personal documents, or OTHER private repositories are exposed.",
+      "threshold": 0.55
     },
     "living_person_privacy": {
       "type": "noul",
-      "instructions": "Does this trace expose private personal details about identifiable living individuals (family members, friends, colleagues, candidates)?",
-      "criteria": "Answer yes if private details about living non-public people appear (addresses, health, assessments, private correspondence). Public GitHub contributors, public authors, or historical figures from >100 years ago are NOT private.",
-      "threshold": 0.4
+      "instructions": "Does this trace expose private personal details about identifiable living individuals (family members, friends, colleagues, job candidates, private contacts)?",
+      "criteria": "Answer yes ONLY if private details about living non-public people appear (addresses, health, assessments, private correspondence, personal schedules of others). Do NOT flag the repository owner's own first name or public GitHub handle in normal coding prompts, public GitHub contributors, or historical figures from >100 years ago.",
+      "threshold": 0.55
     },
     "trivial_smoke_test": {
       "type": "noul",

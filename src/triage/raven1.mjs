@@ -62,13 +62,20 @@ export function eventsToTrajectory(events) {
   return { trajectory, indexMap };
 }
 
-function buildQuestionsPayload(triageQuestions) {
+function renderTemplate(str, vars) {
+  if (typeof str !== 'string') return str;
+  return str.replace(/\{\{PUBLIC_REPOS\}\}/g, vars.publicReposLabel);
+}
+
+function buildQuestionsPayload(triageQuestions, vars = {}) {
+  const publicReposLabel = vars.publicReposLabel || 'the intended-public project repository';
   const out = {};
   for (const [key, q] of Object.entries(triageQuestions ?? {})) {
     const type = q.type ?? 'noul';
-    const instructions = typeof q.criteria === 'string' && q.criteria.trim().length > 0
+    const rawInstr = typeof q.criteria === 'string' && q.criteria.trim().length > 0
       ? `${q.instructions} ${q.criteria}`
       : q.instructions;
+    const instructions = renderTemplate(rawInstr, { publicReposLabel });
     const item = { type, instructions };
     if (q.criteria && typeof q.criteria === 'object') item.criteria = q.criteria;
     if (q.options) item.options = q.options;
@@ -173,7 +180,9 @@ export async function triageWithRaven1(traceId, events, policy, options = {}) {
     };
   }
 
-  const questions = buildQuestionsPayload(policy.triageQuestions);
+  const publicRepos = options.publicRepos ?? policy?.taintRouting?.publicProjects ?? [];
+  const publicReposLabel = publicRepos.length > 0 ? publicRepos.join(', ') : 'the intended-public project repository';
+  const questions = buildQuestionsPayload(policy.triageQuestions, { publicReposLabel });
   const body = {
     model,
     state: trajectory,

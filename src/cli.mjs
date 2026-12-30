@@ -269,13 +269,22 @@ export async function runCli(argv) {
     let totalCostUsd = 0;
     let nextIdx = 0;
 
+    const publicRepos = flags['public-repo']
+      ? String(flags['public-repo']).split(',').map((s) => s.trim()).filter(Boolean)
+      : policy?.taintRouting?.publicProjects ?? [];
+
     async function worker() {
       while (nextIdx < queue.length) {
         const myIdx = nextIdx++;
         const [traceId, rec, file] = queue[myIdx];
         const events = parseJsonl(fs.readFileSync(file, 'utf8'));
         try {
-          const res = await runTriageForTrace(traceId, events, policy, { backend });
+          const res = await runTriageForTrace(traceId, events, policy, {
+            backend,
+            options: { publicRepos },
+          });
+          // Replace prior findings from the same triage backend on force re-run
+          const retained = (rec.findings ?? []).filter((f) => f.source !== backend);
           rec.triage = {
             backend: res.backend,
             preparedHash: rec.preparedHash,
@@ -284,7 +293,7 @@ export async function runCli(argv) {
             runs: res.runs,
             at: new Date().toISOString(),
           };
-          rec.findings = mergeFindings(rec.findings, res.findings, state.decisions);
+          rec.findings = mergeFindings(retained, res.findings, state.decisions);
           for (const run of res.runs ?? []) {
             totalInputTokens += run.usage?.input_tokens ?? 0;
             totalCostUsd += run.usage?.cost ?? 0;
