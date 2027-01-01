@@ -184,7 +184,7 @@ test('Layer 0 scrubs structured toolCall arguments.token, claude.ai/artifact URL
         role: 'assistant',
         content: [
           { type: 'toolCall', id: 'tc1', name: 'test_copy_login', arguments: { worker: 'test-w', token: '0123456789abcdef0123456789abcdef0123456789abcdef' } },
-          { type: 'text', text: 'Artifact https://claude.ai/artifact/FakeArtifactId1234567890 org_FakeOrgId1234567890 PIN: 123456 Booking.com (#9876543210)' },
+          { type: 'text', text: 'Artifact https://claude.ai/artifact/FakeArtifactId1234567890 bare claude.ai/artifact/BareArtifactId123456 org_FakeOrgId1234567890 PIN: 123456 Booking.com (#9876543210) CLOUD_AGENTS_TOKEN=abcdef0123456789abcdef0123456789abcdef0123456789 T=fedcba9876543210fedcba9876543210fedcba9876543210 rnr_0123456789abcdef0123456789abcdef0123456789abcdef' },
         ],
       },
     },
@@ -193,9 +193,13 @@ test('Layer 0 scrubs structured toolCall arguments.token, claude.ai/artifact URL
   assert.equal(events[1].message.content[0].arguments.token, '[REDACTED_EPHEMERAL_TOKEN]');
   const txt = events[1].message.content[1].text;
   assert.ok(!txt.includes('FakeArtifactId1234567890'));
+  assert.ok(!txt.includes('BareArtifactId123456'));
   assert.ok(!txt.includes('org_FakeOrgId1234567890'));
   assert.ok(!txt.includes('123456'));
   assert.ok(!txt.includes('9876543210'));
+  assert.ok(!txt.includes('abcdef0123456789abcdef0123456789abcdef0123456789'));
+  assert.ok(!txt.includes('fedcba9876543210fedcba9876543210fedcba9876543210'));
+  assert.ok(!txt.includes('rnr_0123456789abcdef'));
   assert.ok(txt.includes('[REDACTED_ARTIFACT_URL]'));
   assert.ok(txt.includes('[REDACTED_ORG_ID]'));
   assert.ok(txt.includes('[REDACTED_PIN]'));

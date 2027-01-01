@@ -189,9 +189,9 @@ export function stripTrace(rawEvents, { profile, policy }) {
       text = nextOauth;
     }
 
-    // Ephemeral container bridge tokens & 40-64 char hex auth/login tokens (raw, JSON, escaped JSON, Bearer)
+    // Ephemeral container bridge tokens & 40-64 char hex auth/login tokens (raw, JSON, escaped JSON, Bearer, env vars)
     const nextBridge = text.replace(
-      /(\b(?:BRIDGE_TOKEN|API_TOKEN)\s*[:=]\s*\\?["']?)[0-9a-f]{32,64}\b/gi,
+      /(\b(?:BRIDGE_TOKEN|API_TOKEN|CLOUD_AGENTS_TOKEN|T)\s*[:=]\s*\\?["']?)[0-9a-f]{32,64}\b/gi,
       '$1[REDACTED_EPHEMERAL_TOKEN]',
     );
     if (nextBridge !== text) {
@@ -200,7 +200,7 @@ export function stripTrace(rawEvents, { profile, policy }) {
     }
 
     const nextHexTok = text.replace(
-      /((?:\\?"(?:token|authToken|accessToken|sessionToken)\\?"\s*:\s*\\?"|\b(?:and\s+token|token)\s*[:=\s]\s*["']?|\bBearer\s+))[0-9a-f]{40,64}\b/gi,
+      /((?:\\?"(?:token|authToken|accessToken|sessionToken)\\?"\s*:\s*\\?"|\b(?:and\s+token|token)\s*[:=\s]\s*["'`]?|\bBearer\s+|\btool\s+result:\s*))[0-9a-f]{40,64}\b/gi,
       '$1[REDACTED_EPHEMERAL_TOKEN]',
     );
     if (nextHexTok !== text) {
@@ -208,16 +208,23 @@ export function stripTrace(rawEvents, { profile, policy }) {
       text = nextHexTok;
     }
 
-    // Standalone 48-char hex output lines (e.g. stdout of `sed -n 's/^API_TOKEN=//p'`)
-    const nextStandaloneHex = text.replace(/(^|\n)[0-9a-f]{48}(?=\n|$)/g, '$1[REDACTED_EPHEMERAL_TOKEN]');
+    // Prefixed runner / cloud-agents tokens (rnr_<hex>, ca_<hex>)
+    const nextPrefixedTok = text.replace(/\b(?:rnr|ca)_[0-9a-f]{32,64}\b/gi, '[REDACTED_EPHEMERAL_TOKEN]');
+    if (nextPrefixedTok !== text) {
+      changes.push({ rule: 'strip.prefixed_hex_token', pointer });
+      text = nextPrefixedTok;
+    }
+
+    // Standalone or tab/space-delimited 48-char hex token lines (e.g. stdout of `sed -n 's/^API_TOKEN=//p'`)
+    const nextStandaloneHex = text.replace(/(^|\n|\t)[0-9a-f]{48}(?=\n|\\n|$)/g, '$1[REDACTED_EPHEMERAL_TOKEN]');
     if (nextStandaloneHex !== text) {
       changes.push({ rule: 'strip.standalone_hex48', pointer });
       text = nextStandaloneHex;
     }
 
-    // Shared Claude artifact URLs (full or truncated IDs, skipping code template literals)
+    // Shared Claude artifact URLs (with or without https://, full or truncated IDs, skipping code template literals)
     const nextArtifact = text.replace(
-      /https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-]*(?:\$\{|<))/g,
+      /(?:https?:\/\/)?claude\.ai\/artifact\/[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-]*(?:\$\{|<))/g,
       '[REDACTED_ARTIFACT_URL]',
     );
     if (nextArtifact !== text) {
