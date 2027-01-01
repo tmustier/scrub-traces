@@ -136,6 +136,18 @@ export function stripTrace(rawEvents, { profile, policy }) {
   for (const { pointer, text: original } of walkStrings(events)) {
     let text = original;
 
+    // Key-aware scrubbing for structured toolCall JSON fields (e.g. arguments/token, zone_id, cert_id)
+    if (/\/(?:token|authToken|accessToken|sessionToken|apiToken|bridgeToken)$/i.test(pointer) && /^[0-9a-f]{32,64}$/i.test(text.trim())) {
+      setAtPointer(events, pointer, '[REDACTED_EPHEMERAL_TOKEN]');
+      changes.push({ rule: 'strip.structured_hex_token', pointer });
+      continue;
+    }
+    if (/\/(?:zone_id|cert_id)$/i.test(pointer) && /^[0-9a-f-]{24,64}$/i.test(text.trim())) {
+      setAtPointer(events, pointer, '[REDACTED_CF_ID]');
+      changes.push({ rule: 'strip.structured_cf_id', pointer });
+      continue;
+    }
+
     for (const tag of tagBlocks) {
       const re = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}>`, 'g');
       const next = text.replace(re, `[STRIPPED_${tag.toUpperCase().replace(/[^A-Z0-9]/g, '_')}]`);
@@ -177,18 +189,18 @@ export function stripTrace(rawEvents, { profile, policy }) {
       text = nextOauth;
     }
 
-    // Ephemeral container bridge tokens & 40-64 char hex login tokens
+    // Ephemeral container bridge tokens & 40-64 char hex auth/login tokens (raw, JSON, escaped JSON, Bearer)
     const nextBridge = text.replace(
-      /(\bBRIDGE_TOKEN\s*[:=]\s*["']?)[0-9a-f]{32,64}\b/gi,
-      '$1[REDACTED_BRIDGE_TOKEN]',
+      /(\b(?:BRIDGE_TOKEN|API_TOKEN)\s*[:=]\s*\\?["']?)[0-9a-f]{32,64}\b/gi,
+      '$1[REDACTED_EPHEMERAL_TOKEN]',
     );
     if (nextBridge !== text) {
-      changes.push({ rule: 'strip.bridge_token', pointer });
+      changes.push({ rule: 'strip.bridge_or_api_token', pointer });
       text = nextBridge;
     }
 
     const nextHexTok = text.replace(
-      /(\b(?:and\s+token|token)\s*[:=\s]\s*["']?)[0-9a-f]{40,64}\b/gi,
+      /((?:\\?"(?:token|authToken|accessToken|sessionToken)\\?"\s*:\s*\\?"|\b(?:and\s+token|token)\s*[:=\s]\s*["']?|\bBearer\s+))[0-9a-f]{40,64}\b/gi,
       '$1[REDACTED_EPHEMERAL_TOKEN]',
     );
     if (nextHexTok !== text) {
@@ -196,13 +208,49 @@ export function stripTrace(rawEvents, { profile, policy }) {
       text = nextHexTok;
     }
 
-    // Booking confirmation / PNR codes (e.g. "booking reference **NGGJBP**")
-    const nextPnr = text.replace(
-      /(\b(?:booking\s+reference|confirmation\s+(?:code|number)|pnr)\s*[:#]?\s*\*{0,2})([A-Z0-9]{5,8})\b/g,
-      (full, prefix, code) => (/^[A-Z]{5,8}$/.test(code) || (/[A-Z]/.test(code) && /\d/.test(code)))
-        ? `${prefix}[REDACTED_BOOKING_REF]`
-        : full,
+    // Standalone 48-char hex output lines (e.g. stdout of `sed -n 's/^API_TOKEN=//p'`)
+    const nextStandaloneHex = text.replace(/(^|\n)[0-9a-f]{48}(?=\n|$)/g, '$1[REDACTED_EPHEMERAL_TOKEN]');
+    if (nextStandaloneHex !== text) {
+      changes.push({ rule: 'strip.standalone_hex48', pointer });
+      text = nextStandaloneHex;
+    }
+
+    // Shared Claude artifact URLs (full or truncated IDs, skipping code template literals)
+    const nextArtifact = text.replace(
+      /https:\/\/claude\.ai\/artifact\/[A-Za-z0-9_-]{8,}(?![A-Za-z0-9_-]*(?:\$\{|<))/g,
+      '[REDACTED_ARTIFACT_URL]',
     );
+    if (nextArtifact !== text) {
+      changes.push({ rule: 'strip.claude_artifact_url', pointer });
+      text = nextArtifact;
+    }
+
+    // Hosted provider org IDs (e.g. org_example1234...) and CF zone_id / cert_id (hex or UUID)
+    const nextOrg = text.replace(/\borg_[A-Za-z0-9]{12,}\b/g, '[REDACTED_ORG_ID]');
+    if (nextOrg !== text) {
+      changes.push({ rule: 'strip.org_id', pointer });
+      text = nextOrg;
+    }
+
+    const nextCfMeta = text.replace(
+      /(\\?"(?:zone_id|cert_id)\\?"\s*:\s*\\?")[0-9a-f-]{24,64}\b/gi,
+      '$1[REDACTED_CF_ID]',
+    );
+    if (nextCfMeta !== text) {
+      changes.push({ rule: 'strip.cf_zone_or_cert_id', pointer });
+      text = nextCfMeta;
+    }
+
+    // Booking confirmation numbers, PINs, check-in numbers, and PNR codes
+    const nextPnr = text
+      .replace(
+        /(\b(?:booking\s+reference|confirmation\s+(?:code|number)|check-?in\s+number|pnr)\s*[:#]?\s*\*{0,2})([A-Z0-9]{5,18})\b/gi,
+        (full, prefix, code) => (/^[A-Z]{5,8}$/.test(code) || /\d{4,}/.test(code) || (/[A-Z]/.test(code) && /\d/.test(code)))
+          ? `${prefix}[REDACTED_BOOKING_REF]`
+          : full,
+      )
+      .replace(/(\bPIN(?:\s+code)?\s*[:#]?\s*)(\d{4,8})\b/gi, '$1[REDACTED_PIN]')
+      .replace(/(Booking\.com\s*\(#?)(\d{6,16})\b/gi, '$1[REDACTED_BOOKING_REF]');
     if (nextPnr !== text) {
       changes.push({ rule: 'strip.booking_ref', pointer });
       text = nextPnr;

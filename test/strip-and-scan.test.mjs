@@ -168,7 +168,36 @@ test('Layer 0 systemic red-team hardening strips fleet lists, cross-project blee
   assert.ok(!bashText.includes('d529d4f39eede774a53ab2f463cc72bdeb654ade8a1cb2ff'));
   assert.ok(!bashText.includes('AB12CD'));
   assert.ok(!bashText.includes('U08ER0VD'));
-  assert.ok(bashText.includes('[REDACTED_BRIDGE_TOKEN]'));
   assert.ok(bashText.includes('[REDACTED_EPHEMERAL_TOKEN]'));
   assert.ok(bashText.includes('[REDACTED_BOOKING_REF]'));
+});
+
+test('Layer 0 scrubs structured toolCall arguments.token, claude.ai/artifact URLs, org IDs, Booking PINs, and escapes U+2028', () => {
+  const { policy } = loadPolicy();
+  const profile = { literals: [], regexRedactions: [], redactToolResults: [], dropBlockPatterns: [], stripTagBlocks: [], allowValues: [] };
+  const raw = [
+    { type: 'session', version: 3, harness: 'cloud-agents', id: 'rt-2', name: 'Test' },
+    {
+      type: 'message',
+      id: 'm1',
+      message: {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', id: 'tc1', name: 'test_copy_login', arguments: { worker: 'test-w', token: '0123456789abcdef0123456789abcdef0123456789abcdef' } },
+          { type: 'text', text: 'Artifact https://claude.ai/artifact/FakeArtifactId1234567890 org_FakeOrgId1234567890 PIN: 123456 Booking.com (#9876543210)' },
+        ],
+      },
+    },
+  ];
+  const { events } = stripTrace(raw, { profile, policy });
+  assert.equal(events[1].message.content[0].arguments.token, '[REDACTED_EPHEMERAL_TOKEN]');
+  const txt = events[1].message.content[1].text;
+  assert.ok(!txt.includes('FakeArtifactId1234567890'));
+  assert.ok(!txt.includes('org_FakeOrgId1234567890'));
+  assert.ok(!txt.includes('123456'));
+  assert.ok(!txt.includes('9876543210'));
+  assert.ok(txt.includes('[REDACTED_ARTIFACT_URL]'));
+  assert.ok(txt.includes('[REDACTED_ORG_ID]'));
+  assert.ok(txt.includes('[REDACTED_PIN]'));
+  assert.ok(txt.includes('[REDACTED_BOOKING_REF]'));
 });

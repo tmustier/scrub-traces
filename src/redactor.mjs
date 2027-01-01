@@ -90,13 +90,20 @@ export function applyRedactionsToTrace(preparedEvents, { findings = [], decision
     }
   }
 
-  // Apply block drops cleanly
+  // Apply block drops cleanly (preserving Pi v3 message envelope id/parentId if targeting a top-level event)
   for (const pointer of dropBlockPointers) {
     const cur = getAtPointer(events, pointer);
     if (typeof cur === 'string') {
       setAtPointer(events, pointer, '[BLOCK_REDACTED]');
     } else if (cur && typeof cur === 'object') {
-      setAtPointer(events, pointer, { type: 'text', text: '[BLOCK_REDACTED]' });
+      if (cur.type === 'message' && cur.message && typeof cur.message === 'object') {
+        setAtPointer(events, pointer, {
+          ...cur,
+          message: { ...cur.message, content: [{ type: 'text', text: '[BLOCK_REDACTED]' }] },
+        });
+      } else {
+        setAtPointer(events, pointer, { type: 'text', text: '[BLOCK_REDACTED]' });
+      }
     }
   }
 

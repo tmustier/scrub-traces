@@ -118,7 +118,14 @@ export function extractToolNames(events) {
 }
 
 export function serializeJsonl(events) {
-  return `${events.map((e) => JSON.stringify(e)).join('\n')}\n`;
+  return `${events
+    .map((e) =>
+      JSON.stringify(e)
+        .replaceAll('\u2028', '\\u2028')
+        .replaceAll('\u2029', '\\u2029')
+        .replaceAll('\u0085', '\\u0085'),
+    )
+    .join('\n')}\n`;
 }
 
 export function parseJsonl(text) {
